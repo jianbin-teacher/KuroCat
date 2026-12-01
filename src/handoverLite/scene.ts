@@ -299,7 +299,7 @@ function pruneUnusedSharedImages(from: CastId, to: CastId, keepGear: boolean): v
     keep.add('resident-part/motion.webp');
   } else {
     if (from === 'ragdoll') keep.add('cast-resident/ragdoll.webp');
-    if (from !== 'black') keep.add('cast-resident/ruff.webp');
+    keep.add('cast-resident/ruff.webp');
   }
   if (to === 'black') {
     keep.add('guest-part/lighting.webp');
@@ -411,10 +411,23 @@ function getSharedResident(
       const { prepareCastResident } = await import('./castResident.js');
       if (isCancelled?.()) throw new HandoverCancelledError();
       const draw = await prepareCastResident(id, art.load, loadSharedData, seat.rest, isCancelled);
-      if (!draw || isCancelled?.()) throw new HandoverCancelledError();
+      if (!draw || isCancelled?.()) {
+        draw?.dispose?.();
+        throw new HandoverCancelledError();
+      }
+      // Some residents keep the source coat for drawing or deferred grading.
+      const dispose = draw.dispose;
+      draw.dispose = () => {
+        try {
+          dispose?.();
+        } finally {
+          art.release();
+        }
+      };
       return draw as DrawActorFn;
-    } finally {
+    } catch (err) {
       art.release();
+      throw err;
     }
   })().catch((err) => {
     if (warmResidents.get(id) === ready) warmResidents.delete(id);

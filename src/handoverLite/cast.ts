@@ -1,6 +1,6 @@
 import type { CatSkinConfig } from '../catSkins';
 
-export const castIds = ['black', 'siamese', 'ragdoll', 'orange-tabby', 'calico', 'tuxedo'] as const;
+export const castIds = ['black', 'siamese', 'ragdoll', 'orange-tabby', 'cream-tabby', 'calico', 'tuxedo'] as const;
 export type CastId = (typeof castIds)[number];
 export const castContact = .72;
 export const castDuration = 5;

@@ -1,3 +1,4 @@
+import { CreamEarMotion, creamParts, loadCreamParts, drawCreamBody, drawCreamLeg } from './creamTabby';
 import {
   KEYBOARD_LAYOUTS,
   getKeyboardLayout,
@@ -1706,6 +1707,7 @@ export class KuroCatEngine {
     if (breedId !== 'dafeiyu' && this.catBreed === 'dafeiyu') {
       this.dafeiyu.releaseSprites();
     }
+    if (breedId === 'cream-tabby') void loadCreamParts().catch(console.warn);
     const resolved = this.resolveAppearance(breedId, skin);
     this.catBreed = resolved.breed;
     this.customSkin = resolved.customSkin;
@@ -2142,6 +2144,7 @@ export class KuroCatEngine {
   private petReverseTravel = 0;
   private petStrokeCount = 0;
   private lastPetMoveAt = -10000;
+  private readonly creamEars = new CreamEarMotion();
   private petEnergy = 0;
   private squintAmount = 0;
   private earTwitchLeft = 0;
@@ -3044,7 +3047,7 @@ export class KuroCatEngine {
       this.mouseLeftDown || this.mouseRightDown || now - this.lastMouseMoveAt < 320;
     const rawKeyPt = this.getKeyWorldCenter(spec);
     this.nameTag2d.onTypingImpulse(rawKeyPt.x < this.kbCenterX ? -1 : 1);
-    const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
+    const useTail = this.customSkin?.id !== 'cream-tabby' && this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
 
     if (this.catBreed === 'dafeiyu') {
       const dafeiyuLayout = this.buildDaFeiYuLayout();
@@ -5012,7 +5015,9 @@ export class KuroCatEngine {
     }
 
     // Layer 2: Plush cat tail (tucks away cleanly when peeking from edge!)
-    if (peekP < 0.55) {
+    const photo=this.customSkin?.id === 'cream-tabby' && creamParts();
+    const top=this.spinePoint(0,breath), height=this.catBaseY-top.y;
+    if (!photo && peekP < 0.55) {
       ctx.save();
       if (peekP > 0.02) ctx.globalAlpha = Math.max(0, 1 - peekP * 1.9);
       this.drawTail(ctx);
@@ -5020,7 +5025,11 @@ export class KuroCatEngine {
     }
 
     // Layer 3: Exact measured spine-deformable cat silhouette (ears, cheeks, neck, pear belly, grounded hind feet, eyes & tiny whiskers)
-    this.drawCatBody(ctx, breath, purrShift);
+    if (photo) {
+      const close = Math.max(this.sleepAmount,this.privacyClose,this.isBlinking ? 1-Math.abs(this.blinkProgress-1) : 0);
+      drawCreamBody(ctx,top.x,this.catBaseY,height,close,this.eyeLookX,this.eyeLookY,
+        this.creamEars.amount(this.petEnergy > .05 && !this.privacyMode,this.elapsed));
+    } else this.drawCatBody(ctx, breath, purrShift);
 
     // Helper for 2D Cat Collar Name Tag:
     // Normally drawn AFTER front arms so mouse-reaching/typing shoulder caps never bite into the fish tag;
@@ -5051,8 +5060,13 @@ export class KuroCatEngine {
     if (this.treatPopScale > 0.01 && peekP < 0.35) {
       this.drawTreatStick2D(ctx);
     }
-    this.drawPaw(ctx, this.leftPaw, breath);
-    this.drawPaw(ctx, this.rightPaw, breath);
+    for (const paw of [this.leftPaw, this.rightPaw]) {
+      if (photo) {
+        const click = paw.mode === 'mouse' ? Math.max(this.mouseLeftPress, this.mouseRightPress, this.mouseMiddlePress) : 0;
+        drawCreamLeg(ctx, paw.side, top.x, this.catBaseY, height, paw.pos.x,
+          paw.pos.y + click * 1.8, Math.max(click, paw.impactSquash));
+      } else this.drawPaw(ctx, paw, breath);
+    }
 
     if (!pawsCoverCollar) {
       drawCollarNameTag();

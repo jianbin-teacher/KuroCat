@@ -1,3 +1,4 @@
+import { CreamEarMotion, loadCreamParts, drawCreamBody, drawCreamLeg } from './creamTabby';
 import * as THREE from 'three';
 import {
   resolveCatContour,
@@ -1150,6 +1151,11 @@ export class KuroCatEngine3D {
   private readonly tailHitMeshes: THREE.Object3D[] = [];
 
   // Head mount tracks exact head pivot inside the continuous one-piece body mesh
+  private creamLayer?: { sprite: THREE.Sprite; ctx: CanvasRenderingContext2D; map: THREE.CanvasTexture };
+  private readonly creamEars = new CreamEarMotion();
+  private creamBlink = 0;
+  private readonly creamCameraPoint = new THREE.Vector3();
+  private readonly creamFoot = new THREE.Vector3();
   private readonly headMount = new THREE.Group();
   private readonly headsetGroup = new THREE.Group();
   private readonly headsetShaderMats: THREE.ShaderMaterial[] = [];
@@ -3069,6 +3075,7 @@ export class KuroCatEngine3D {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
     this.update(dt);
+    this.drawCreamLayer();
     this.renderer.render(this.scene, this.camera);
 
     if (this.rafId !== frameId) return;
@@ -3182,6 +3189,27 @@ export class KuroCatEngine3D {
     this.clearPendingHandoverCoalesce(true);
     if (this.film) this.releaseCastHandover();
     this.currentSkin = skin;
+    if (skin.id === 'cream-tabby' && !this.creamLayer) {
+      void loadCreamParts().then(() => {
+        if (this.disposed || this.creamLayer) return;
+        const canvas=document.createElement('canvas');
+        canvas.width=768; canvas.height=640;
+        const ctx=canvas.getContext('2d')!;
+        const map=new THREE.CanvasTexture(canvas);
+        map.colorSpace=THREE.SRGBColorSpace;
+        map.generateMipmaps=false;
+        map.minFilter=THREE.LinearFilter;
+        const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
+        sprite.renderOrder=22;
+        sprite.center.set(.5,.30);
+        sprite.scale.set(4.8,4,1);
+        this.scene.add(sprite);
+        this.creamLayer={sprite,ctx,map};
+        this.setSeatedCatVisible(!this.film?.visible);
+        this.wakeRendering();
+      }).catch(console.warn);
+    }
+    if (this.creamLayer) this.setSeatedCatVisible(true);
     if (skin.id === 'dafeiyu') {
       if (this.treatActive) this.stopTreatMode();
       return;
@@ -3270,8 +3298,35 @@ export class KuroCatEngine3D {
     }
   }
 
+  private drawCreamLayer(): void {
+    const layer=this.creamLayer;
+    if (!layer || this.currentSkin?.id!=='cream-tabby') return;
+    this.setSeatedCatVisible(!this.film?.visible);
+    if (!layer.sprite.visible) return;
+    const {sprite,ctx,map}=layer;
+    sprite.position.copy(this.catRoot.position);
+    this.camera.updateMatrixWorld();
+    const anchor=this.creamCameraPoint.copy(sprite.position).applyMatrix4(this.camera.matrixWorldInverse);
+    const x=384+this.bend.x*30, y=448;
+    const h=290+this.bend.z*14+1.4*Math.sin(this.elapsed*2);
+    ctx.clearRect(0,0,768,640);
+    drawCreamBody(ctx,x,y,h,this.creamBlink,this.sGazeX.x,this.sGazeY.x,
+      this.creamEars.amount(this.petting && !this.privacyMode,this.elapsed));
+    for (const arm of this.arms) {
+      const pt=this.creamFoot.copy(arm.paw.position).applyMatrix4(this.camera.matrixWorldInverse);
+      pt.multiplyScalar(anchor.z/pt.z);
+      const paw = arm.s < 0 ? this.paws.L : this.paws.R;
+      const contact = paw.down ? smoothstep(.7, 1, (this.elapsed - paw.t0) / paw.dur) : 0;
+      const mousePress = arm.s < 0 && this.isMousing() && (this.leftMouseDown || this.rightMouseDown);
+      drawCreamLeg(ctx,arm.s<0?'left':'right',x,y,h,384+(pt.x-anchor.x)*160,448-(pt.y-anchor.y)*160 + (mousePress ? 2 : 0), mousePress ? .65 : contact);
+    }
+    map.needsUpdate=true;
+  }
+
   private setSeatedCatVisible(visible: boolean): void {
-    const show = visible;
+    const photo = this.currentSkin?.id === 'cream-tabby' && !!this.creamLayer;
+    if (this.creamLayer) this.creamLayer.sprite.visible=visible && photo;
+    const show = visible && !photo;
     this.catRoot.visible = show;
     this.tailLimb.fill.mesh.visible = show;
     for (const c of this.tailLimb.caps) c.visible = show;
@@ -3280,7 +3335,7 @@ export class KuroCatEngine3D {
       for (const c of arm.limb.caps) c.visible = show;
       arm.paw.visible = show;
     }
-    if (!show) {
+    if (!visible) {
       this.angerSprite.visible = false;
       this.treatGroup.visible = false;
       for (const st of this.dizzyStars) st.visible = false;
@@ -4533,7 +4588,7 @@ export class KuroCatEngine3D {
           this.tailKeyMode !== 'off' &&
           (this.desk.isRightEdgeTailKey(k.spec.id) ||
             (this.tailKeyMode === 'smart' && (k.spec.id === 'space' || k.spec.id === 'enter')));
-    if (useTail) {
+    if (useTail && this.currentSkin?.id !== 'cream-tabby') {
       this.triggerTailKey(k.spec.id, k.spec.bubble || k.spec.label || k.spec.id);
       return;
     }
@@ -6381,6 +6436,7 @@ export class KuroCatEngine3D {
         this.treatBlissAmt > 0.36 ||
         (this.chinAmt > 0.36 && blinkClose < 0.3));
     const isPetSquint = !isSleepOrPrivacy && !forceOpenEye && !isHappyArc && (this.squintAmt > 0.38 || groomClose > 0.48) && blinkClose < 0.3;
+    this.creamBlink = Math.max(blinkClose,this.sleepAmt,this.privacyClose, .55*this.squintAmt);
     const isBlinkClosed = !isSleepOrPrivacy && !forceOpenEye && !isHappyArc && !isPetSquint && blinkClose > 0.58;
     const showOpenEye = !isSleepOrPrivacy && !isHappyArc && !isPetSquint && !isBlinkClosed;
 
@@ -6847,10 +6903,12 @@ export class KuroCatEngine3D {
       }
       if (activeForKey && paw.keyId) {
         const kt = this.desk.keyTopWorld(paw.keyId, this.tmpV1);
-        if (paw.down) {
+        const cream = this.currentSkin?.id === 'cream-tabby';
+        if (paw.down || (cream && t - paw.t0 <= paw.dur + dt)) {
           const u = clamp((t - paw.t0) / paw.dur, 0, 1);
           paw.pos.lerpVectors(paw.from, kt, smoothstep(0, 1, u));
-          paw.pos.y += Math.sin(u * Math.PI) * 0.22;
+          const lift = cream ? clamp(paw.from.distanceTo(kt) * .17, .045, .18) : .22;
+          paw.pos.y += Math.sin(u * Math.PI) * lift;
           paw.spring.x.copy(paw.pos);
           paw.spring.v.set(0, 0, 0);
         } else {

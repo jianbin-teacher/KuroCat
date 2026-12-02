@@ -1,3 +1,4 @@
+import { prepareCreamActor } from './creamHandover';
 import { installActors } from './actors.js';
 import { castContact, type CastId } from './cast';
 import { prepareSeat } from './seated';
@@ -513,11 +514,13 @@ function loadSharedGear(): Promise<void> {
 
 /** Prepares a handover scene backed by a serialized fixed-slot canvas pool that auto-flushes when idle. */
 export async function prepareActorScene(
-  from: CastId,
-  to: CastId,
+  residentId: CastId,
+  guestId: CastId,
   accessories?: () => CastAccessorySettings,
   isCancelled?: () => boolean,
 ): Promise<ActorScene> {
+  const from = residentId === 'cream-tabby' ? 'orange-tabby' : residentId;
+  const to = guestId === 'cream-tabby' ? 'orange-tabby' : guestId;
   cancelWarmFlush();
 
   // Serialize preparation so rapid consecutive clicks never run multiple heavy
@@ -594,8 +597,8 @@ export async function prepareActorScene(
 
     const gearNow = activeGear();
     [drawResidentPose, drawGuest] = await Promise.all([
-      getSharedResident(from, fromSeat, isCancelled),
-      getSharedGuest(to, toSeat, isCancelled),
+      residentId === 'cream-tabby' ? prepareCreamActor(false) : getSharedResident(from, fromSeat, isCancelled),
+      guestId === 'cream-tabby' ? prepareCreamActor(true) : getSharedGuest(to, toSeat, isCancelled),
       gearNow ? loadSharedGear() : undefined,
     ]);
     if (isCancelled?.()) throw new HandoverCancelledError();
@@ -616,7 +619,7 @@ export async function prepareActorScene(
   function drawResident(ctx: CanvasRenderingContext2D, seconds: number, behind?: (head: AccessoryHead) => void) {
     const pose = residentDraw(ctx, seconds, behind);
     const lift = (seconds - castContact) / .06;
-    if (lift > 0 && lift < 1) opening.drawLiftingPaw(ctx, lift);
+    if (residentId !== 'cream-tabby' && lift > 0 && lift < 1) opening.drawLiftingPaw(ctx, lift);
     return pose;
   }
 
@@ -628,13 +631,9 @@ export async function prepareActorScene(
   ) {
     ctx.save();
     const paintGear = warmGear;
-    if (paintGear && gear) {
-      const behind = gear.headphones ? (head: AccessoryHead) => paintGear(ctx, head, gear, true) : undefined;
-      const head = draw(ctx, time, behind)?.head;
-      if (head) paintGear(ctx, head, gear);
-    } else {
-      draw(ctx, time);
-    }
+    const behind = paintGear && gear?.headphones ? (head: AccessoryHead) => paintGear(ctx, head, gear, true) : undefined;
+    const head = draw(ctx, time, behind)?.head;
+    if (head && gear && paintGear) paintGear(ctx, head, gear);
     ctx.restore();
   }
 

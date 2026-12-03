@@ -597,7 +597,7 @@ export async function prepareActorScene(
 
     const gearNow = activeGear();
     [drawResidentPose, drawGuest] = await Promise.all([
-      residentId === 'cream-tabby' ? prepareCreamActor(false) : getSharedResident(from, fromSeat, isCancelled),
+      residentId === 'cream-tabby' ? prepareCreamActor(false, guestId) : getSharedResident(from, fromSeat, isCancelled),
       guestId === 'cream-tabby' ? prepareCreamActor(true) : getSharedGuest(to, toSeat, isCancelled),
       gearNow ? loadSharedGear() : undefined,
     ]);

@@ -1,4 +1,4 @@
-import { CreamEarMotion, loadCreamParts, drawCreamBody, drawCreamLeg } from './creamTabby';
+import { CreamEarMotion, loadCreamParts, drawCreamBody, drawCreamLeg, creamFrame, creamPoint, creamZones, creamPawTip, creamPeek, creamPeekTip } from './creamTabby';
 import * as THREE from 'three';
 import {
   resolveCatContour,
@@ -54,6 +54,7 @@ const BODY_H = 1.98;
 const HEAD_CY = 1.56;
 
 interface PawTrack3D {
+  wristRoll: number;
   side: -1 | 1;
   pos: THREE.Vector3;
   from: THREE.Vector3;
@@ -1151,9 +1152,11 @@ export class KuroCatEngine3D {
   private readonly tailHitMeshes: THREE.Object3D[] = [];
 
   // Head mount tracks exact head pivot inside the continuous one-piece body mesh
-  private creamLayer?: { sprite: THREE.Sprite; ctx: CanvasRenderingContext2D; map: THREE.CanvasTexture };
+  private creamLayer?: ReturnType<KuroCatEngine3D['createCreamLayer']>;
+  private creamGripLayer?: ReturnType<KuroCatEngine3D['createCreamLayer']>;
   private readonly creamEars = new CreamEarMotion();
   private creamBlink = 0;
+  private readonly creamBase = new THREE.Vector3();
   private readonly creamCameraPoint = new THREE.Vector3();
   private readonly creamFoot = new THREE.Vector3();
   private readonly headMount = new THREE.Group();
@@ -2040,6 +2043,7 @@ export class KuroCatEngine3D {
         down: false,
         lastActive: -100,
         tuckWeight: 1,
+        wristRoll: 0,
       };
     };
     this.paws = { L: mkTrack(-1), R: mkTrack(1) };
@@ -3185,26 +3189,32 @@ export class KuroCatEngine3D {
     }, sleepMs);
   };
 
+  private createCreamLayer(order: number) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 640;
+    const ctx = canvas.getContext('2d')!;
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.generateMipmaps = false;
+    map.minFilter = THREE.LinearFilter;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map, transparent:true, depthTest:false, depthWrite:false, toneMapped:false}));
+    sprite.renderOrder = order;
+    sprite.center.set(.5, .30);
+    sprite.scale.set(4.8, 4, 1);
+    this.scene.add(sprite);
+    return {ctx, map, sprite};
+  }
+
   public setCatSkin(skin: CatSkinConfig): void {
     this.clearPendingHandoverCoalesce(true);
     if (this.film) this.releaseCastHandover();
     this.currentSkin = skin;
+    this.setTreatPhotoOrder();
     if (skin.id === 'cream-tabby' && !this.creamLayer) {
       void loadCreamParts().then(() => {
         if (this.disposed || this.creamLayer) return;
-        const canvas=document.createElement('canvas');
-        canvas.width=768; canvas.height=640;
-        const ctx=canvas.getContext('2d')!;
-        const map=new THREE.CanvasTexture(canvas);
-        map.colorSpace=THREE.SRGBColorSpace;
-        map.generateMipmaps=false;
-        map.minFilter=THREE.LinearFilter;
-        const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
-        sprite.renderOrder=22;
-        sprite.center.set(.5,.30);
-        sprite.scale.set(4.8,4,1);
-        this.scene.add(sprite);
-        this.creamLayer={sprite,ctx,map};
+        this.creamLayer = this.createCreamLayer(22);
         this.setSeatedCatVisible(!this.film?.visible);
         this.wakeRendering();
       }).catch(console.warn);
@@ -3298,34 +3308,90 @@ export class KuroCatEngine3D {
     }
   }
 
+  private getCreamFrame() {
+    const groom = this.idleAct?.kind === 'groom' ? this.idleAct : null;
+    return creamFrame(384 + this.bend.x * 30, 448, 290 + this.bend.z * 14 + 1.4 * Math.sin(this.elapsed * 2), {
+      yawn: this.yawnAmt, stretch: this.stretchAmt, scruff: this.scruffAmt, swing: this.scruffSwing,
+      chin: this.chinAmt, groom: this.groomAmt, side: groom?.side ?? 0,
+      washPhase: groom ? (this.elapsed - groom.t0) / groom.dur : 0, groomLick: this.groomLickAmt,
+      treatLick: this.treatLickAmt * (.5 + .5 * Math.sin(this.treatLickPhase)),
+      boop: this.boopCrossEye, dizzy: this.dizzyAmt, dizzyPhase: this.dizzyPhase,
+    });
+  }
+
+  private creamPointWorld(point: {x: number; y: number}, target: THREE.Vector3) {
+    this.camera.updateMatrixWorld(false);
+    const sprite = this.creamLayer?.sprite;
+    const angle = sprite?.material.rotation ?? 0;
+    const dx = (point.x - 384) / 160, dy = (448 - point.y) / 160;
+    target.copy(sprite?.position ?? this.catRoot.position).applyMatrix4(this.camera.matrixWorldInverse);
+    target.x += dx * Math.cos(angle) - dy * Math.sin(angle);
+    target.y += dx * Math.sin(angle) + dy * Math.cos(angle);
+    return target.applyMatrix4(this.camera.matrixWorld);
+  }
+
   private drawCreamLayer(): void {
     const layer=this.creamLayer;
     if (!layer || this.currentSkin?.id!=='cream-tabby') return;
     this.setSeatedCatVisible(!this.film?.visible);
     if (!layer.sprite.visible) return;
     const {sprite,ctx,map}=layer;
-    sprite.position.copy(this.catRoot.position);
+    const peek = clamp(this.peekAmt, 0, 1);
+    sprite.position.copy(peek > 0 ? this.creamBase : this.catRoot.position);
+    sprite.material.rotation = 0;
     this.camera.updateMatrixWorld();
     const anchor=this.creamCameraPoint.copy(sprite.position).applyMatrix4(this.camera.matrixWorldInverse);
-    const x=384+this.bend.x*30, y=448;
-    const h=290+this.bend.z*14+1.4*Math.sin(this.elapsed*2);
+    const frame = this.getCreamFrame();
+    const {x, y, h} = frame;
+    if (peek > 0) {
+      // Work in the camera plane of the billboard, including camera view offsets.
+      const left = this.peekVisualEdge === 'left';
+      const sign = left ? -1 : 1;
+      const {head, inset, tilt} = creamPeek(frame, left, this.peekHover);
+      const m = this.camera.projectionMatrix.elements;
+      const edgeX = -anchor.z * (sign + m[8]) / m[0];
+      const midY = -anchor.z * m[9] / m[5];
+      const dx = (head.x - 384) / 160, dy = (448 - head.y) / 160;
+      const angle = sign * tilt * peek;
+      sprite.material.rotation = angle;
+      const pos = sprite.position.copy(anchor);
+      pos.x = mix(anchor.x + dx, edgeX - sign * inset / 160, peek) - dx * Math.cos(angle) + dy * Math.sin(angle);
+      pos.y = mix(anchor.y + dy, midY, peek) - dx * Math.sin(angle) - dy * Math.cos(angle);
+      pos.applyMatrix4(this.camera.matrixWorld);
+    }
     ctx.clearRect(0,0,768,640);
     drawCreamBody(ctx,x,y,h,this.creamBlink,this.sGazeX.x,this.sGazeY.x,
-      this.creamEars.amount(this.petting && !this.privacyMode,this.elapsed));
+      this.creamEars.amount(this.petting && !this.privacyMode,this.elapsed), frame);
+    const holding = this.treatActive && this.treatPhase === 'licking';
+    const grip = holding ? (this.creamGripLayer ??= this.createCreamLayer(33)) : undefined;
+    if (grip) {
+      grip.sprite.visible = true;
+      grip.sprite.position.copy(sprite.position);
+      grip.sprite.material.rotation = sprite.material.rotation;
+      grip.ctx.clearRect(0, 0, 768, 640);
+    }
     for (const arm of this.arms) {
       const pt=this.creamFoot.copy(arm.paw.position).applyMatrix4(this.camera.matrixWorldInverse);
       pt.multiplyScalar(anchor.z/pt.z);
       const paw = arm.s < 0 ? this.paws.L : this.paws.R;
-      const contact = paw.down ? smoothstep(.7, 1, (this.elapsed - paw.t0) / paw.dur) : 0;
-      const mousePress = arm.s < 0 && this.isMousing() && (this.leftMouseDown || this.rightMouseDown);
-      drawCreamLeg(ctx,arm.s<0?'left':'right',x,y,h,384+(pt.x-anchor.x)*160,448-(pt.y-anchor.y)*160 + (mousePress ? 2 : 0), mousePress ? .65 : contact);
+      const age = this.elapsed - paw.t0;
+      const release = paw.down ? 1 : 1 - smoothstep(paw.dur, paw.dur + .07, age);
+      const contact = smoothstep(.7, 1, age / paw.dur) * release;
+      const click = this.leftMouseDown || this.rightMouseDown ? Math.max(0, -paw.wristRoll) : 0;
+      const side = arm.s < 0 ? 'left' : 'right';
+      const reach = creamPawTip(frame, side, 384 + (pt.x-anchor.x)*160, 448 - (pt.y-anchor.y)*160);
+      const tip = creamPeekTip(frame, side, reach, peek);
+      const pawCtx = grip && arm.s === Math.sign(this.treatDirVec.x) ? grip.ctx : ctx;
+      drawCreamLeg(pawCtx, side, x, y, h, tip.x, tip.y + click*2, Math.max(contact, click*.65), paw.wristRoll, frame);
     }
     map.needsUpdate=true;
+    if (grip) grip.map.needsUpdate = true;
   }
 
   private setSeatedCatVisible(visible: boolean): void {
     const photo = this.currentSkin?.id === 'cream-tabby' && !!this.creamLayer;
     if (this.creamLayer) this.creamLayer.sprite.visible=visible && photo;
+    if (this.creamGripLayer) this.creamGripLayer.sprite.visible = visible && photo && this.treatActive && this.treatPhase === 'licking';
     const show = visible && !photo;
     this.catRoot.visible = show;
     this.tailLimb.fill.mesh.visible = show;
@@ -4464,6 +4530,21 @@ export class KuroCatEngine3D {
     const ny = -(((clientY - rect.top) / rect.height) * 2 - 1);
     this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
 
+    if (this.currentSkin?.id === 'cream-tabby' && this.creamLayer) {
+      const sprite = this.creamLayer.sprite;
+      if (!sprite.visible) return null;
+      sprite.updateMatrixWorld();
+      const uv = this.raycaster.intersectObject(sprite, false)[0]?.uv;
+      if (!uv) return null;
+      const frame = this.getCreamFrame(), zones = creamZones(frame);
+      const tail = {...creamPoint(frame, 277, 611), rx: frame.h * .39, ry: frame.h * .07};
+      for (const zone of ['nose', 'chin', 'head', 'tail', 'body'] as const) {
+        const p = zone === 'tail' ? tail : zones[zone];
+        if (Math.hypot((uv.x * 768 - p.x) / p.rx, ((1-uv.y) * 640 - p.y) / p.ry) <= 1) return zone;
+      }
+      return null;
+    }
+
     const tailScale = clamp(rect.width / 420, 0.32, 1.35);
     if (
       this.hitTestTailCurveInClientSpace(this.tailCurve, clientX, clientY, rect, 36 * tailScale, 42 * tailScale) ||
@@ -4542,6 +4623,12 @@ export class KuroCatEngine3D {
         y: (-p.y * 0.5 + 0.5) * rect.height,
       };
     };
+    if (this.currentSkin?.id === 'cream-tabby' && this.creamLayer) {
+      const frame = this.getCreamFrame(), zones = creamZones(frame);
+      return (['head', 'nose', 'chin', 'tail'] as const).map(zone => ({
+        zone, ...proj(this.creamPointWorld(zone === 'tail' ? creamPoint(frame, 277, 611) : zones[zone], this.tmpV1)),
+      }));
+    }
     this.headMount.updateMatrixWorld(true);
     const noseW = new THREE.Vector3(0, -0.03, 0.50).applyMatrix4(this.headMount.matrixWorld);
     const chinW = new THREE.Vector3(0, -0.34, 0.44).applyMatrix4(this.headMount.matrixWorld);
@@ -4603,6 +4690,9 @@ export class KuroCatEngine3D {
     paw.lastActive = this.elapsed;
     const keyWorld = this.desk.keyTopWorld(k.spec.id, this.tmpV1);
     paw.dur = clamp(paw.pos.distanceTo(keyWorld) * 0.085, 0.048, 0.095);
+    if (this.currentSkin?.id === 'cream-tabby') {
+      paw.dur = clamp(.058 + paw.pos.distanceTo(keyWorld) * .045, .058, .105);
+    }
     paw.down = true;
     this.desk.setKeyDown(k.spec.id, true);
 
@@ -4751,7 +4841,11 @@ export class KuroCatEngine3D {
     ) {
       if (this.advancePetRub(relX, relY, 0.032, 0.28)) {
         // Lower face / upper chest rub triggers warm chin scratch; upper head rub triggers classic head petting!
-        const isChinZone = relY >= 0.44 && relY <= 0.62 && relX >= 0.36 && relX <= 0.64;
+        let isChinZone = relY >= 0.44 && relY <= 0.62 && relX >= 0.36 && relX <= 0.64;
+        if (this.currentSkin?.id === 'cream-tabby' && this.creamLayer) {
+          const rect = this.canvas.getBoundingClientRect();
+          isChinZone = this.hitTestCatZoneAtClientPoint(rect.left + relX * rect.width, rect.top + relY * rect.height) === 'chin';
+        }
         if (isChinZone) {
           this.chinUntil = Math.max(this.chinUntil, this.elapsed + 0.52);
           this.nextHeartAt = Math.min(this.nextHeartAt, this.elapsed + 0.14);
@@ -4844,20 +4938,21 @@ export class KuroCatEngine3D {
       !this.rightMouseDown &&
       !this.isDragging
     ) {
-      if (this.hitTestTailCurveInClientSpace(this.tailCurve, clientX, clientY, rect, 28, 32)) {
+      const photo = this.currentSkin?.id === 'cream-tabby' && this.creamLayer;
+      const zone = photo ? this.hitTestCatZoneAtClientPoint(clientX, clientY) : null;
+      if (photo ? zone === 'tail' : this.hitTestTailCurveInClientSpace(this.tailCurve, clientX, clientY, rect, 28, 32)) {
         overInteractive = true;
       }
 
       this.raycaster.setFromCamera(this.cursorNdc, this.camera);
-      const hits = this.raycaster.intersectObjects(this.petMeshes, false);
-      if (hits.length > 0 && (this.peekAmt > 0.35 || hits[0].point.y >= 0.92)) {
-        this.headMount.updateMatrixWorld(true);
-        const localPt = hits[0].point.clone();
-        this.headMount.worldToLocal(localPt);
+      const hits = photo ? [] : this.raycaster.intersectObjects(this.petMeshes, false);
+      if (photo ? zone === 'head' || zone === 'nose' || zone === 'chin' :
+          hits.length > 0 && (this.peekAmt > 0.35 || hits[0].point.y >= 0.92)) {
         if (this.peekAmt > 0.35) {
           this.peekHoveredNow = true;
         }
-        const inChin = Math.abs(localPt.x) < 0.36 && localPt.y <= -0.16 && localPt.y > -0.52 && localPt.z > 0.04;
+        const localPt = photo ? undefined : this.headMount.worldToLocal(hits[0].point.clone());
+        const inChin = localPt ? Math.abs(localPt.x) < 0.36 && localPt.y <= -0.16 && localPt.y > -0.52 && localPt.z > 0.04 : zone === 'chin';
         if (inChin) {
           overInteractive = true;
           hitPettableHead = true;
@@ -4870,7 +4965,7 @@ export class KuroCatEngine3D {
             this.annoy = 0;
             this.onInteractionSync?.({ kind: 'pet', zone: 'chin' });
           }
-        } else if (this.peekAmt > 0.35 || hits[0].point.y >= 1.15) {
+        } else if (photo || this.peekAmt > 0.35 || hits[0].point.y >= 1.15) {
           overInteractive = true;
           hitPettableHead = true;
           if (this.elapsed >= this.boopUntil && this.advancePetRub(clientX, clientY, 12, 90)) {
@@ -5148,6 +5243,15 @@ export class KuroCatEngine3D {
     );
     this.treatGroup.visible = false;
     this.scene.add(this.treatGroup);
+    this.setTreatPhotoOrder();
+  }
+
+  private setTreatPhotoOrder(): void {
+    // Queue the pouch between the portrait (22) and the near gripping paw (33).
+    for (const part of this.treatGroup.children) {
+      const mat = (part as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material;
+      mat.transparent = this.currentSkin?.id === 'cream-tabby';
+    }
   }
 
   private applyTreatFlavorMaterials(): void {
@@ -5160,6 +5264,14 @@ export class KuroCatEngine3D {
   }
 
   private computeTreatMouthWorld(): void {
+    if (this.currentSkin?.id === 'cream-tabby' && this.creamLayer) {
+      const mouth = this.creamPointWorld(creamPoint(this.getCreamFrame(), 465, 350), this.treatMouthWorld);
+      // Put the tip on the same camera ray after the feeding plane's depth and height offsets.
+      const towardCamera = .16 / (this.camera.position.z - mouth.z);
+      mouth.x += (this.camera.position.x - mouth.x) * towardCamera;
+      mouth.y += (this.camera.position.y - mouth.y) * towardCamera - .052;
+      return;
+    }
     this.headMount.updateMatrixWorld(false);
     const mz = this.surfaceZ(0, -0.105) + 0.06;
     this.treatMouthWorld.set(0, -0.105, mz).applyMatrix4(this.headMount.matrixWorld);
@@ -6075,6 +6187,7 @@ export class KuroCatEngine3D {
     const baseRootY = this.homePos.y + scruff * 0.08 + (1 - Math.cos(baseRotZ)) * 0.55;
     const baseRootZ = this.homePos.z;
 
+    this.creamBase.set(baseRootX, baseRootY, baseRootZ);
     const peekEdgeSign = this.peekVisualEdge === 'left' ? -1 : 1;
     const peekInwardDir = -peekEdgeSign;
     const peekHeadY = this.camAnchor.y + 0.08;
@@ -6733,6 +6846,11 @@ export class KuroCatEngine3D {
       const activeForKnead =
         !activeForPrivacy && !activeForTreat && !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGamepad && this.kneadAmt > 0.10;
 
+      if (this.currentSkin?.id === 'cream-tabby') {
+        const roll = activeForPrivacy || activeForGroom ? 1 : activeForMouse ? -1 : 0;
+        paw.wristRoll += (roll - paw.wristRoll) * approach(14, dt);
+      }
+
       const wantTuck =
         !activeForPrivacy &&
         !activeForTreat &&
@@ -6907,8 +7025,10 @@ export class KuroCatEngine3D {
         if (paw.down || (cream && t - paw.t0 <= paw.dur + dt)) {
           const u = clamp((t - paw.t0) / paw.dur, 0, 1);
           paw.pos.lerpVectors(paw.from, kt, smoothstep(0, 1, u));
-          const lift = cream ? clamp(paw.from.distanceTo(kt) * .17, .045, .18) : .22;
-          paw.pos.y += Math.sin(u * Math.PI) * lift;
+          const lift = cream ? clamp(.07 + paw.from.distanceTo(kt) * .12, .07, .19) : .22;
+          const arc = Math.sin(u * Math.PI);
+          paw.pos.y += arc * lift;
+          if (cream) paw.pos.x += paw.side * arc * .032;
           paw.spring.x.copy(paw.pos);
           paw.spring.v.set(0, 0, 0);
         } else {

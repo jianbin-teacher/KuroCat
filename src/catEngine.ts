@@ -1,4 +1,4 @@
-import { CreamEarMotion, creamParts, loadCreamParts, drawCreamBody, drawCreamLeg } from './creamTabby';
+import { CreamEarMotion, creamParts, loadCreamParts, drawCreamBody, drawCreamLeg, creamFrame, creamPoint, creamZones, creamPawTip, creamPeek, creamPeekTip } from './creamTabby';
 import {
   KEYBOARD_LAYOUTS,
   getKeyboardLayout,
@@ -67,6 +67,8 @@ export type PeekEdge = 'none' | 'left' | 'right';
 type PawMode = 'idle' | 'curled' | 'poke' | 'mouse' | 'gamepad' | 'privacy' | 'groom' | 'stretch' | 'knead' | 'scruff' | 'peek' | 'treat';
 
 interface PawState {
+  wristRoll: number;
+  strikeFrom?: Vec2;
   side: 'left' | 'right';
   shoulderNormY: number; // vertical fraction along spine (0=ear tips, 1=base)
   shoulderHalfX: number;
@@ -538,7 +540,20 @@ export class KuroCatEngine {
     this.onTreatUpdate(this.getTreatStatus());
   }
 
+  private getCreamFrame() {
+    const top = this.spinePoint(0, Math.sin(this.breathPhase) * (1 + this.sleepAmount * .65));
+    const groom = this.idleAct?.kind === 'groom' ? this.idleAct : null;
+    return creamFrame(top.x, this.catBaseY, this.catBaseY - top.y, {
+      yawn: this.yawnAmount, stretch: this.stretchAmount, scruff: this.scruffAmount, swing: this.scruffSwing,
+      chin: this.chinAmount, groom: this.groomAmount, side: groom?.side ?? 0,
+      washPhase: groom ? (performance.now() - groom.t0) / groom.dur : 0, groomLick: this.groomLickAmount,
+      treatLick: this.treatLickAmt * (.5 + .5 * Math.sin(this.treatLickPhase)),
+      boop: this.boopCrossEye, dizzy: this.dizzyAmount, dizzyPhase: this.dizzyPhase,
+    });
+  }
+
   private getTreatMouth2D(): { x: number; y: number } {
+    if (this.customSkin?.id === 'cream-tabby') return creamPoint(this.getCreamFrame(), 465, 328);
     if (this.catBreed === 'dafeiyu') {
       return { x: this.catCenterX, y: this.catTopY + this.catHeight * 0.44 };
     }
@@ -1162,6 +1177,15 @@ export class KuroCatEngine {
     const topEdge = -offsetY / s;
     const bottomEdge = (this.canvas.height - offsetY) / s;
     const midY = (topEdge + bottomEdge) * 0.5;
+    if (this.customSkin?.id === 'cream-tabby') {
+      const left = this.peekVisualEdge === 'left';
+      const {head, inset, tilt} = creamPeek(this.getCreamFrame(), left, this.peekHover);
+      return {
+        pivotX: head.x, pivotY: head.y,
+        tx: ((left ? leftEdge + inset : rightEdge - inset) - head.x) * p,
+        ty: (midY - head.y) * p, rot: (left ? tilt : -tilt) * p,
+      };
+    }
     const extraPop = this.peekHover * 14;
     const edgeInset = isDafeiyu ? 64 : 44;
     const tiltRad = isDafeiyu ? 1.18 : 1.28;
@@ -1231,6 +1255,10 @@ export class KuroCatEngine {
       };
     }
     const breath = Math.sin(this.breathPhase) * (1.0 + this.sleepAmount * 0.65);
+    if (this.customSkin?.id === 'cream-tabby') {
+      const frame = this.getCreamFrame();
+      return {...creamZones(frame), tailPts: [creamPoint(frame, 110, 602), creamPoint(frame, 375, 627)]};
+    }
     const headPt = this.spinePoint(0.24, breath);
     const wShift = this.faceTurnX * 0.72;
     const cos = Math.cos(this.headTilt);
@@ -2196,6 +2224,7 @@ export class KuroCatEngine {
     }
 
     this.leftPaw = {
+      wristRoll: 0,
       side: 'left',
       shoulderNormY: 0.65,
       shoulderHalfX: -43,
@@ -2212,6 +2241,7 @@ export class KuroCatEngine {
     };
 
     this.rightPaw = {
+      wristRoll: 0,
       side: 'right',
       shoulderNormY: 0.65,
       shoulderHalfX: 43,
@@ -2982,6 +3012,9 @@ export class KuroCatEngine {
     // Bent forearm elbow -> cute curled paw sitting near lower belly (matches 8.3s / 10.6s!)
     const sp = this.spinePoint(0.84, breath);
     const bob = Math.sin(this.elapsed * 12 + (paw.side === 'left' ? 0 : Math.PI)) * (1.5 + this.typingEnergy * 2.0);
+    if (this.customSkin?.id === 'cream-tabby') {
+      return {x: sp.x + (paw.side === 'left' ? -32 : 36), y: this.catBaseY + 6 + bob};
+    }
     const xOff = paw.side === 'left' ? -24 : 24;
     return {
       x: sp.x + xOff,
@@ -3180,7 +3213,9 @@ export class KuroCatEngine {
       if (chosen.smears.length > 3) chosen.smears.shift();
     }
 
-    if (chosen.mode === 'curled' || chosen.mode === 'idle') {
+    if (this.customSkin?.id === 'cream-tabby') {
+      chosen.strikeFrom = {...chosen.pos};
+    } else if (chosen.mode === 'curled' || chosen.mode === 'idle') {
       const startPt = this.getLiveCurledPawPos(chosen, 0);
       chosen.pos = { x: startPt.x, y: startPt.y };
       chosen.vel = { x: 0, y: 0 };
@@ -4570,6 +4605,12 @@ export class KuroCatEngine {
 
     this.updatePaw(this.leftPaw, dt, now);
     this.updatePaw(this.rightPaw, dt, now);
+    if (this.customSkin?.id === 'cream-tabby') {
+      for (const paw of [this.leftPaw, this.rightPaw]) {
+        const roll = paw.mode === 'mouse' ? -1 : Number(paw.mode === 'groom' || paw.mode === 'privacy');
+        paw.wristRoll += (roll - paw.wristRoll) * (1 - Math.exp(-14 * dt));
+      }
+    }
 
     const beforeLen = this.bubbles.length;
     this.bubbles = this.bubbles.filter((b) => now - b.createdAt < b.lifetime);
@@ -4840,8 +4881,22 @@ export class KuroCatEngine {
                   ? 24
                   : 26;
     const follow = 1 - Math.exp(-followRate * dt);
-    paw.pos.x += (paw.target.x - paw.pos.x) * follow;
-    paw.pos.y += (paw.target.y - paw.pos.y) * follow;
+    if (paw.mode === 'poke' && paw.strikeFrom && this.customSkin?.id === 'cream-tabby') {
+      const dx = paw.target.x - paw.strikeFrom.x, dy = paw.target.y - paw.strikeFrom.y;
+      const distance = Math.hypot(dx, dy);
+      const duration = Math.min(.098, .058 + distance * .00035);
+      const u = Math.min(1, paw.pokeTime / duration);
+      const travel = u * u * (3 - 2 * u);
+      const arc = Math.sin(u * Math.PI);
+      paw.pos.x = paw.strikeFrom.x + dx * travel + (paw.side === 'left' ? -3 : 3) * arc;
+      paw.pos.y = paw.strikeFrom.y + dy * travel - Math.min(18, 6 + distance * .10) * arc;
+      paw.impactSquash = Math.max(0, (u - .72) / .28);
+      if (u === 1) paw.strikeFrom = undefined;
+    } else {
+      paw.strikeFrom = undefined;
+      paw.pos.x += (paw.target.x - paw.pos.x) * follow;
+      paw.pos.y += (paw.target.y - paw.pos.y) * follow;
+    }
     paw.vel.x = 0;
     paw.vel.y = 0;
 
@@ -4870,7 +4925,7 @@ export class KuroCatEngine {
     else if (paw.curlWeight < 0.008) paw.curlWeight = 0;
 
     // Hard guarantee: while poking a key, paw tip stays strictly on top of the keyboard surface
-    if (paw.mode === 'poke') {
+    if (paw.mode === 'poke' && !paw.strikeFrom) {
       const clamped = this.clampToKeyboardSurface(paw.pos);
       if (clamped.y < paw.pos.y || Math.abs(clamped.x - paw.pos.x) > 0.01) {
         paw.pos.x = clamped.x;
@@ -5015,8 +5070,7 @@ export class KuroCatEngine {
     }
 
     // Layer 2: Plush cat tail (tucks away cleanly when peeking from edge!)
-    const photo=this.customSkin?.id === 'cream-tabby' && creamParts();
-    const top=this.spinePoint(0,breath), height=this.catBaseY-top.y;
+    const photo = this.customSkin?.id === 'cream-tabby' && creamParts() ? this.getCreamFrame() : undefined;
     if (!photo && peekP < 0.55) {
       ctx.save();
       if (peekP > 0.02) ctx.globalAlpha = Math.max(0, 1 - peekP * 1.9);
@@ -5027,8 +5081,8 @@ export class KuroCatEngine {
     // Layer 3: Exact measured spine-deformable cat silhouette (ears, cheeks, neck, pear belly, grounded hind feet, eyes & tiny whiskers)
     if (photo) {
       const close = Math.max(this.sleepAmount,this.privacyClose,this.isBlinking ? 1-Math.abs(this.blinkProgress-1) : 0);
-      drawCreamBody(ctx,top.x,this.catBaseY,height,close,this.eyeLookX,this.eyeLookY,
-        this.creamEars.amount(this.petEnergy > .05 && !this.privacyMode,this.elapsed));
+      drawCreamBody(ctx,photo.x,photo.y,photo.h,close,this.eyeLookX,this.eyeLookY,
+        this.creamEars.amount(this.petEnergy > .05 && !this.privacyMode,this.elapsed), photo);
     } else this.drawCatBody(ctx, breath, purrShift);
 
     // Helper for 2D Cat Collar Name Tag:
@@ -5063,8 +5117,10 @@ export class KuroCatEngine {
     for (const paw of [this.leftPaw, this.rightPaw]) {
       if (photo) {
         const click = paw.mode === 'mouse' ? Math.max(this.mouseLeftPress, this.mouseRightPress, this.mouseMiddlePress) : 0;
-        drawCreamLeg(ctx, paw.side, top.x, this.catBaseY, height, paw.pos.x,
-          paw.pos.y + click * 1.8, Math.max(click, paw.impactSquash));
+        const reach = paw.mode === 'groom' || paw.mode === 'scruff' ? creamPawTip(photo, paw.side, paw.pos.x, paw.pos.y) : paw.pos;
+        const tip = creamPeekTip(photo, paw.side, reach, peekP);
+        drawCreamLeg(ctx, paw.side, photo.x, photo.y, photo.h, tip.x,
+          tip.y + click * 1.8, Math.max(click, paw.impactSquash), paw.wristRoll, photo);
       } else this.drawPaw(ctx, paw, breath);
     }
 
@@ -5077,7 +5133,7 @@ export class KuroCatEngine {
     ctx.restore();
 
     // Layer 4.8: Screen-edge-aligned 2D gripping paws hugging flush around the vertical left/right screen border!
-    if (peekP > 0.22) {
+    if (!photo && peekP > 0.22) {
       this.drawScreenEdgePeekPaws(ctx, peekP);
     }
 

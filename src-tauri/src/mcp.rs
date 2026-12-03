@@ -2031,12 +2031,14 @@ fn tool_definitions() -> Value {
                     "alwaysOnTop": { "type": "boolean" },
                     "yieldOnFullscreen": { "type": "boolean", "description": "Automatically yield behind fullscreen videos and games while keeping always-on-top over normal and maximized windows (default: false)." },
                     "clickThroughLocked": { "type": "boolean" },
+                    "hoverFadeMode": { "type": "string", "enum": ["off", "ctrl", "locked"], "description": "Hover-peek transparency to reveal content under the pet: 'off' (default), 'ctrl' (hold Ctrl / macOS Control + hover to fade to 14% and temporarily pass clicks through without breaking normal clicks), or 'locked' (supports Ctrl+hover and also auto-fades on hover while clickThroughLocked is enabled; hold Alt/Option to interact)." },
                     "eyeGazeMode": { "type": "string", "enum": ["screen", "window"], "description": "Eye tracking reference: 'screen' (screen-center basis to avoid corner eye-rolling, default) or 'window' (classic pet-window-relative tracking)." },
-                    "fpsCap": { "type": "integer", "enum": [0, 30, 60], "description": "Frame rate cap: 0 (auto 60), 30 (eco), or 60." },
+                    "fpsCap": { "type": "integer", "enum": [0, 30, 60], "description": "Frame rate mode: 0 (auto 60 FPS with 30 FPS game/CAD eco), 60 (always 60 FPS, disables game/CAD frame throttling), or 30 (always 30 FPS eco)." },
                     "language": { "type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "pt-BR", "ru-RU", "de-DE"] },
                     "liveCaptureEnabled": { "type": "boolean", "description": "Enable/open the borderless chroma-key capture window ('KuroCat Live') for Live Companion Window Capture." },
                     "liveChromaColor": { "type": "string", "enum": ["blue", "green", "magenta"], "description": "Chroma-key background color for the KuroCat Live capture window ('blue', 'green', or 'magenta')." },
-                    "liveHidePet": { "type": "boolean", "description": "Hide the desktop pet while the KuroCat Live capture window is active." }
+                    "liveHidePet": { "type": "boolean", "description": "Hide the desktop pet while the KuroCat Live capture window is active." },
+                    "obsEyeAnchor": { "type": "string", "enum": ["center", "bottom-left", "bottom-right", "top-left", "top-right", "left", "right", "top", "bottom"], "description": "Screen anchor used for eye-tracking in OBS Browser Source and KuroCat Live capture window (default: 'center'; e.g. 'bottom-left' makes a bottom-left overlay look right into the game/scene)." }
                 }
             }
         },
@@ -2362,6 +2364,9 @@ fn execute_tool(
             if let Some(b) = args.get("clickThroughLocked").and_then(|v| v.as_bool()) {
                 s.click_through_locked = b;
             }
+            if let Some(hf) = args.get("hoverFadeMode").and_then(|v| v.as_str()) {
+                s.hover_fade_mode = crate::config::normalize_hover_fade_mode(hf);
+            }
             if let Some(b) = args.get("expressionHotkeys").and_then(|v| v.as_bool()) {
                 s.expression_hotkeys = b;
             }
@@ -2388,6 +2393,9 @@ fn execute_tool(
             }
             if let Some(b) = args.get("liveHidePet").and_then(|v| v.as_bool()) {
                 s.live_hide_pet = s.live_capture_enabled && b;
+            }
+            if let Some(anchor) = args.get("obsEyeAnchor").and_then(|v| v.as_str()) {
+                s.obs_eye_anchor = crate::config::normalize_obs_eye_anchor(anchor);
             }
             save_settings(&s);
             on_change();

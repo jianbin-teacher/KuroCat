@@ -198,21 +198,30 @@ export class CastHandover {
     if (time >= duration) { this.state = 'ended'; this.drawnTime = duration; return this.state; }
     const fps = targetFps <= 30 ? 30 : 50;
     const frame = Math.floor(time * fps);
-    try {
-      if (frame !== this.lastFrame) {
-        this.lastFrame = frame;
-        this.drawnTime = frame / fps;
+    if (frame !== this.lastFrame) {
+      this.lastFrame = frame;
+      this.drawnTime = frame / fps;
+      try {
         this.cats.clear();
         this.actorScene.paintCats(this.cats.ctx, this.drawnTime);
         this.cats.refresh();
-        this.actorScene.pumpWarmup?.(4);
-      } else {
-        this.actorScene.pumpWarmup?.(6);
+      } catch (err) {
+        console.warn('[KuroCat] CastHandover frame paint failed:', err);
+        this.state = 'failed';
+        return this.state;
       }
-    } catch (err) {
-      console.warn('[KuroCat] CastHandover frame failed:', err);
-      this.state = 'failed';
-      return this.state;
+      // Incrementally warm upcoming poses & seat-warp frames during playback idle slack.
+      try {
+        this.actorScene.pumpWarmup?.(4);
+      } catch (err) {
+        console.warn('[KuroCat] CastHandover warmup failed:', err);
+      }
+    } else {
+      try {
+        this.actorScene.pumpWarmup?.(6);
+      } catch (err) {
+        console.warn('[KuroCat] CastHandover warmup failed:', err);
+      }
     }
     this.state = 'playing';
     return this.state;
